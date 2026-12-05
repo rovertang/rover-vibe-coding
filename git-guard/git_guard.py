@@ -2,6 +2,7 @@
 """Install and run a local Git commit and push guard."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import json
 import os
@@ -349,17 +350,27 @@ class Scanner:
         self.report(location, self.text_findings(text))
 
     def scan_snapshot(self, records, prefix):
+        pending = []
+        seen = set(self.file_results)
         for index, (path, oid, mode) in enumerate(records, 1):
             key = (path, oid, mode)
-            if key in self.file_results:
+            if key in seen:
                 continue
+            seen.add(key)
             location = f"{prefix} 文件 #{index}"
             if self.show_paths:
                 location += " " + json.dumps(path, ensure_ascii=False)
-            findings = self.inspect_file(path, oid, mode)
-            self.file_results[key] = findings
-            self.files += 1
-            self.report(location, findings)
+            pending.append((key, location))
+        if not pending:
+            return
+        # Independent files can be scanned concurrently; collect in Git order.
+        with ThreadPoolExecutor(max_workers=min(4, len(pending))) as executor:
+            futures = [executor.submit(self.inspect_file, *key) for key, _ in pending]
+            for (key, location), future in zip(pending, futures):
+                findings = future.result()
+                self.file_results[key] = findings
+                self.files += 1
+                self.report(location, findings)
 
     def inspect_file(self, path, oid, mode):
         findings = {}
