@@ -1,0 +1,9 @@
+/temp/
+/AGENTS.md
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template

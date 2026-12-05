@@ -1,0 +1,19 @@
+# ktlint 格式规则（作为 root .editorconfig 的一部分使用）
+#
+# 用法：把 [*.{kt,kts}] 段合并进仓库根目录的 .editorconfig；
+#       ktlint 会直接读取 .editorconfig，不需要单独的配置文件。
+# 说明：ktlint 只做格式与少量风格检查，不做架构检查；架构约束交给 detekt / 自定义脚本。
+
+[*.{kt,kts}]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+# ktlint 专属属性
+ktlint_code_style = android_studio
+ktlint_standard_function-signature = disabled          # Compose 函数签名长，先关
+ktlint_standard_function-naming = disabled             # 与 detekt 重复，避免双报
+max_line_length = 140

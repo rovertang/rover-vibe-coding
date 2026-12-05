@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+# 脚本统一换行，避免 Windows/Linux 协作时 CRLF 抖动
+*.ps1 text eol=crlf
+*.sh  text eol=lf
+*.bat text eol=crlf
+
+# 二进制
+*.png binary
+*.jpg binary
+*.jar binary
+*.aar binary
+*.zip binary
+
+**/scripts/hooks/* text eol=lf

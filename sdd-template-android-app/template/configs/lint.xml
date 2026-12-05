@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Android Lint 配置（AGP 内置，无需额外插件）
+  用法：复制到模块或根目录，命名为 lint.xml，并在 build.gradle.kts 中引用：
+      android { lint { lintConfig = file("$rootDir/configs/lint.xml") } }
+  说明：这里只调严重级别，规则本身由 AGP 提供。不要在这个文件里"发明"检查项。
+-->
+<lint>
+
+    <!-- ===== 统一提升为 error：出问题必须阻断构建 ===== -->
+    <issue id="NewApi" severity="error" />
+    <issue id="InlinedApi" severity="error" />
+    <issue id="MissingPermission" severity="error" />
+    <issue id="WrongConstant" severity="error" />
+    <issue id="ResourceType" severity="error" />
+    <issue id="HardcodedText" severity="error" />
+    <issue id="UnusedResource" severity="warning" />
+    <issue id="UnusedIds" severity="warning" />
+
+    <!-- ===== 降噪：小团队初期不追的项，显式忽略而不是假装没有 ===== -->
+    <issue id="MissingTranslation" severity="ignore" />
+    <issue id="MissingDefaultResource" severity="warning" />
+    <issue id="IconMissingDensityFolder" severity="ignore" />
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="OldTargetApi" severity="ignore" />
+    <issue id="ExpiredTargetSdkVersion" severity="ignore" />
+
+</lint>

@@ -1,0 +1,59 @@
+# detekt 配置（Kotlin 静态检查）— 小团队通用起步版
+#
+# 用法：复制到 config/detekt/detekt.yml，并接入 Gradle（见 configs/gradle-snippets.md）
+# 说明：
+#   - 未列出的规则使用 detekt 默认值；
+#   - 阈值按"小团队、迭代快"设定，比默认更宽松，先让规则跑起来再逐步收紧；
+#   - 规则键名基于 detekt 1.23.x，升级到 2.x 时以官方 default config 为准。
+
+build:
+  maxIssues: 0          # 有任何问题即失败；初期可改 20 过渡
+
+complexity:
+  LongMethod:
+    active: true
+    threshold: 60       # 默认 60，保持
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 15       # 默认 15
+  LongParameterList:
+    active: true
+    functionThreshold: 8
+    constructorThreshold: 8
+  TooManyFunctions:
+    active: false       # 小团队先关，避免大量误报
+  NestedBlockDepth:
+    active: true
+    threshold: 4
+
+style:
+  MagicNumber:
+    active: false       # 先关；UI 尺寸/动画时长会大量误报
+  MaxLineLength:
+    active: true
+    maxLineLength: 140
+  ReturnCount:
+    active: true
+    max: 4
+  WildcardImport:
+    active: true
+    excludeImports:
+      - 'java.util.*'
+
+naming:
+  FunctionNaming:
+    active: true
+    functionPattern: '[a-z][a-zA-Z0-9]*'
+  VariableNaming:
+    active: true
+    variablePattern: '[a-z][A-Za-z0-9]*'
+  TopLevelPropertyNaming:
+    active: true
+
+potential-bugs:
+  UnsafeCast:
+    active: true
+  LateinitUsage:
+    active: false       # 先关；Compose/Android 场景较多
+  IgnoredReturnValue:
+    active: true

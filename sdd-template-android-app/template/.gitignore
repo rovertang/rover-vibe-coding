@@ -1,0 +1,25 @@
+# --- OS / 编辑器 ---
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# --- Android / Gradle ---
+.gradle/
+build/
+captures/
+.cxx/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# --- 本仓库临时区（可丢弃） ---
+/temp/
+
+# --- 生成物与日志 ---
+*.log
+*.hprof

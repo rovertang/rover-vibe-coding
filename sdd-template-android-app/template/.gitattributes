@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+*.ps1   text eol=crlf
+*.sh    text eol=lf
+*.bat   text eol=crlf
+
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.jar   binary
+*.aar   binary
+*.zip   binary
+
+**/scripts/hooks/* text eol=lf

@@ -1,0 +1,3 @@
+#!/bin/sh
+# 提交前运行 SDD 快速结构检查。
+exec pwsh -NoProfile -File scripts/check.ps1 -Quick
