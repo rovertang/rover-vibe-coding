@@ -31,13 +31,13 @@ PUBLIC_EMAIL = re.compile(
     r"(?:[a-z0-9+-]+@users\.noreply\.github\.com|[\w.+-]+@example\.(?:com|org|net))",
     re.I,
 )
-SECRET_ASSIGNMENT = re.compile(
+ASSIGNMENT_PATTERN = re.compile(
     r"""(?ix)(?<![\w-])
     (?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd)
     ["']?\s*[:=]\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s,;\#"'<>]+))
     """
 )
-SECRET_EXAMPLES = frozenset((
+PLACEHOLDER_VALUES = frozenset((
     "your_api_key", "your_token", "your_password", "your_client_secret",
     "replace_me", "changeme", "example", "placeholder", "xxx",
 ))
@@ -245,10 +245,10 @@ def private_ip(line):
 
 
 def literal_secret(line):
-    for match in SECRET_ASSIGNMENT.finditer(line):
+    for match in ASSIGNMENT_PATTERN.finditer(line):
         quoted, single_quoted, unquoted = match.groups()
         value = (quoted or single_quoted or unquoted).strip()
-        if (value and value.casefold() not in SECRET_EXAMPLES
+        if (value and value.casefold() not in PLACEHOLDER_VALUES
                 and not value.startswith(("${", "{{", "<", "$"))
                 and (unquoted is None
                      or not re.match(r"[a-z_][\w.]*[([]|(?:os|process|env)\.", value, re.I))):
@@ -298,6 +298,15 @@ class Scanner:
                 for line in stream:
                     path, oid = json.loads(line)
                     self.reviewed.add((path, oid))
+        self.reviewed_findings = set()
+        finding_path = state / "reviewed-findings.jsonl"
+        if finding_path.exists():
+            with finding_path.open(encoding="utf-8") as stream:
+                for line in stream:
+                    path, oid, rule, reason = json.loads(line)
+                    if not OID.fullmatch(oid.encode("ascii")) or not reason.strip():
+                        raise GuardError("Invalid reviewed finding record.")
+                    self.reviewed_findings.add((path, oid, rule))
         self.file_results = {}
         self.path_results = {}
         self.identity_results = {}
@@ -373,6 +382,15 @@ class Scanner:
             findings["附件或导出文件需要本地复核"] = None
         if text is not None and (not opaque or suffix in REVIEW_AS_TEXT or mode == "120000"):
             findings.update(self.text_findings(text))
+        # A manual false-positive review applies only to the exact file version
+        # and named rule. Private-word, sensitive-name and object checks remain mandatory.
+        reviewable = {
+            "私人绝对路径", "疑似直接写入的凭据", "Gitleaks 凭据",
+            "疑似中国大陆手机号", "邮箱待确认", "文件路径含邮箱待确认",
+        }
+        for rule in reviewable.intersection(findings):
+            if (path, oid, rule) in self.reviewed_findings:
+                del findings[rule]
         return findings
 
     def finish(self, scope):

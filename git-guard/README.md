@@ -70,6 +70,8 @@ guard_git_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit $
 
 默认回执隐藏命中值和文件名。需要定位时，自己在本机给 `staged` 或 `history` 加 `--show-paths`。将真实值移到本机配置后，重新暂存并复检。对历史附件，可用 `review-file "docs/example.png" --commit HEAD` 核对指定提交版本，前提是本机手头文件与该版本一致。已复核的同路径同内容附件可复用记录。
 
+文本规则确有误报时，人工阅读具体命中内容和上下文，将文件路径、Git blob ID、规则名称和复核理由记录到本仓库 Git 管理目录的 `git-guard/reviewed-findings.jsonl`。每行是四个字符串组成的 JSON 数组。复核记录仅适用于该路径的该版本与该规则，文件变化后自动重新检查。敏感文件名、私人词库及 Git 对象完整性检查始终执行。复核记录保存在本机，便于后续审计。
+
 提交时也检查作者和提交者信息。GitHub 项目可使用用户设置页给出的 `noreply` 邮箱。项目确实要公开其他邮箱时，可以用 `git config --local --add git-guard.publicEmail` 记录经确认可公开的邮箱。 [GitHub 提交邮箱说明](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address)
 
 普通推送检查待推分支或标签的可达历史，长历史用时更久。文本凭据、私人路径、IP、邮箱等可以自动检查。截图、PDF、压缩包等需要核对实际内容。扫描遇到 Git LFS、子模块、超过 16 MiB 的文件对象或指向非提交对象的引用时会拦截。源码库、应用本机配置与测试服务目录的分工见随模板提供的 Agent 接入说明。
