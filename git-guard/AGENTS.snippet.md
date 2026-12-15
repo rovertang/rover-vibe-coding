@@ -21,4 +21,5 @@
 - 项目需要提交前确认变更日志和 README 时，在目标仓库的本地 Git 配置设置 `git-guard.commitReview` 为 `ask` 或 `on`。这项配置保存在 Git 管理目录，不进入项目版本库。
 - 门禁版本落后时，先运行 `python3 git-guard/git_guard.py upgrade --check` 确认。需要升级时按用户指示执行 `upgrade`；它只改本地模板文件和 Hook，不做提交。
 - 私人词条、真实凭据、样本和运行配置留在项目工作树外。扫描失败时修订后复检，保持 Hook 启用。模板更新或换克隆后运行 `upgrade`（或 `install`）和 `doctor`。
-- 若同时使用内网 Gitea 和 GitHub，按用户指定的远端和分支推送。公开前检查待推历史和实际目标。一次内网推送的授权仅限内网。
+- 换克隆或换机器前，用 `python3 git-guard/git_guard.py state export` 备份人工复核记录；在新环境用 `state import` 合并。导出文件里有文件路径，不要提交进仓库。
+- 若同时使用内网 Gitea 和 GitHub，按用户指定的远端和分支推送。公开前检查待推历史和实际目标。一次内网推送的授权仅限内网。项目自己的远端写入本机 `git-guard.pushRemote` 白名单后，门禁会拒绝名单外的远端。

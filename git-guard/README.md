@@ -1,6 +1,6 @@
 # Git Guard
 
-Git Guard 在提交和推送前检查凭据、私人路径、网络地址和提交身份。提交前读取实际暂存的内容，推送前检查待推分支或标签的可达历史。人和 Agent 都可以使用。
+Git Guard 在提交和推送前检查凭据、私人路径、网络地址和提交身份。提交前读取实际暂存的内容，推送前检查新增提交（首次推送和标签推送检查完整历史）。人和 Agent 都可以使用。
 
 把本 README 所在的整个 `git-guard/` 目录复制到目标仓库根目录。以下命令均在目标仓库根目录执行。Agent 首次接入时按独立的接入步骤操作。 [Agent 接入步骤](AGENTS.snippet.md)
 
@@ -83,6 +83,18 @@ guard_git_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit $
 
 ## 4. 日常使用
 
+### 推送目标白名单
+
+门禁默认只检查推送内容，不限制推到哪个远端。要把推送限制在本项目自己的仓库时，在目标仓库配置本机白名单。配置值是远端名称或 URL 模式，支持 `*` 通配符：
+
+```bash
+git config --local --add git-guard.pushRemote origin
+git config --local --add git-guard.pushRemote gitea
+git config --local --add git-guard.pushRemote 'https://github.com/rovertang/*'
+```
+
+配置后 `pre-push` 会用 Git 传入的远端名称和 URL 逐条匹配；不在名单内的远端（例如 `upstream`）直接拒绝，内容检查也不会执行。配置保存在本机 Git 管理目录，不进入版本库；没有配置时保持原行为，只检查内容、不限制远端。空值会被拒绝。
+
 ### 提交前确认项目文档
 
 默认不增加文档确认。需要在提交前询问时，在目标仓库设置本地配置。
@@ -119,6 +131,8 @@ git config --local git-guard.readme docs/README.md
 | `python3 git-guard/git_guard.py staged` | 手动检查暂存文件的路径和完整版本 |
 | `python3 git-guard/git_guard.py history HEAD` | 在本地预查要公开的分支或标签。可用实际引用替换 `HEAD` |
 | `python3 git-guard/git_guard.py review-file "docs/example.png"` | 人工看过内容和元数据后，确认当天暂存的附件版本 |
+| `python3 git-guard/git_guard.py state export [--output FILE]` | 导出本机复核记录，便于换机器或备份 |
+| `python3 git-guard/git_guard.py state import FILE` | 合并导入复核记录，不覆盖已有条目 |
 | `~/.config/git-guard/private.txt` | 仅在本机填写，每行一个私人字面词条，井号开头为注释 |
 | `~/.config/git-guard/source` | 可选，本机默认升级来源（路径或 Git URL） |
 | 仓库 Git 管理目录内的 `git-guard/` | 本机脚本副本、Gitleaks 配置、扫描通过缓存和附件复核记录 |
@@ -127,10 +141,31 @@ git config --local git-guard.readme docs/README.md
 
 文本规则确有误报时，人工阅读具体命中内容和上下文，将文件路径、Git blob ID、规则名称和复核理由记录到本仓库 Git 管理目录的 `git-guard/reviewed-findings.jsonl`。每行是四个字符串组成的 JSON 数组。复核记录仅适用于该路径的该版本与该规则，文件变化后自动重新检查。敏感文件名、私人词库及 Git 对象完整性检查始终执行。复核记录保存在本机，便于后续审计。
 
+### 备份和迁移复核记录
+
+复核记录只保存在当前仓库的 Git 管理目录。换机器、重新克隆或重装门禁前，可以导出成一个文件；在新环境导入后按同样的路径和 blob 版本匹配：
+
+```bash
+python3 git-guard/git_guard.py state export
+python3 git-guard/git_guard.py state export --output ~/backup/git-guard.json
+python3 git-guard/git_guard.py state import ~/backup/git-guard.json
+```
+
+不带 `--output` 时导出到 `~/.config/git-guard/state/<仓库名>.json`。导入是合并，不覆盖已有记录，重复导入不会产生重复项。文件里有文件路径和复核理由，按本机私有资料保管，不要提交进仓库。导出不包含扫描缓存；缓存因脚本、扫描器或规则变化本来就会失效。
+
 提交时也检查作者和提交者信息。GitHub 项目可使用用户设置页给出的 `noreply` 邮箱。项目确实要公开其他邮箱时，可以用 `git config --local --add git-guard.publicEmail` 记录经确认可公开的邮箱。 [GitHub 提交邮箱说明](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address)
 
 文档和脚本里的 `@` 文件名引用不是邮箱，`@AGENTS.md`、`'@AGENTS.md'` 和反引号包起来的形式都不会触发邮箱规则。判断实际地址时，引号和反引号按定界符处理，`'demo@example.com'` 与 `demo@example.com` 适用同一条放行配置。
 
-普通推送检查待推分支或标签的可达历史。本机 Git 管理目录会按当前脚本、扫描器、私人词库和公开邮箱配置指纹缓存已通过的不可变内容与文件版本，任一配置变化后自动失效并重扫；命中过规则或依赖人工复核的文件版本不会写入通过缓存。文本凭据、私人路径、IP、邮箱等可以自动检查。截图、PDF、压缩包等需要核对实际内容。扫描遇到 Git LFS、子模块、超过 16 MiB 的文件对象或指向非提交对象的引用时会拦截。源码库、应用本机配置与测试服务目录的分工见随模板提供的 Agent 接入说明。
+普通推送只检查本次推送新增的提交；首次推送、标签推送和 `history` 检查完整可达历史。增量检查假设远端已有的提交已经公开，需要完整复核时仍用 `history`。本机 Git 管理目录会按当前脚本、扫描器、私人词库和公开邮箱配置指纹缓存已通过的不可变内容与文件版本，任一配置变化后自动失效并重扫；命中过规则或依赖人工复核的文件版本不会写入通过缓存。文本凭据、私人路径、IP、邮箱等可以自动检查。截图、PDF、压缩包等需要核对实际内容。扫描遇到 Git LFS、子模块、超过 16 MiB 的文件对象或指向非提交对象的引用时会拦截。源码库、应用本机配置与测试服务目录的分工见随模板提供的 Agent 接入说明。
 
-Gitleaks 使用中性临时文件名批量扫描文本内容，不依赖仓库路径豁免，依赖原始文件路径的内置规则覆盖有限。网页提交、在其他电脑推送、绕过本地 Hook 的操作依赖对应环境的保护措施。 [Git Hooks 文档](https://git-scm.com/docs/githooks)
+Gitleaks 使用中性临时文件名批量扫描文本内容，不依赖仓库路径豁免，依赖原始文件路径的内置规则覆盖有限。网页提交、在其他电脑推送、绕过本地 Hook 的操作依赖对应环境的保护措施，见下一节。 [Git Hooks 文档](https://git-scm.com/docs/githooks)
+
+## 5. 本地门禁与 CI 兜底
+
+本地 Hook 只覆盖当前克隆里的 `git commit` 和 `git push`。网页编辑、其他电脑推送、`--no-verify` 以及直接调用 API 的操作都不会经过它，发布仓库还需要服务端或 CI 的第二道检查。
+
+- 服务端保护优先。GitHub 的 push protection 和 secret scanning、内网 Gitea 的同等功能不依赖本地环境，能覆盖绕过 Hook 的提交。
+- CI 兜底时，用完整历史的 checkout（GitHub Actions 的 `fetch-depth: 0`）安装 Gitleaks 8.19+，先运行 `python3 git-guard/git_guard.py install`，再运行 `python3 git-guard/git_guard.py history <ref>`。浅克隆会被门禁拒绝。
+- CI 没有本机的复核记录和缓存，首次扫描会重新报告已知误报。可以在 CI 侧维护自己的豁免，或者先在本机 `state export`、在 CI 环境 `state import`；不要把导出文件提交进仓库。
+- 本地门禁负责在提交和推送前拦截，CI 负责覆盖绕过本地入口的路径。两者职责不同，不能互相替代。

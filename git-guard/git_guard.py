@@ -2,6 +2,8 @@
 """Install and run a local Git commit and push guard."""
 
 import argparse
+from datetime import datetime, timezone
+import fnmatch
 import hashlib
 import ipaddress
 import json
@@ -25,10 +27,12 @@ HOOKS = {
     "pre-push": "push",
 }
 MAX_BYTES = 16 * 1024 * 1024
-GUARD_VERSION = "1.0.0"
+GUARD_VERSION = "1.1.0"
 DEFAULT_SOURCE = "https://github.com/rovertang/rover-vibe-coding.git"
 MANAGED_FILES = ("git_guard.py", "README.md", "AGENTS.snippet.md", "gitignore.fragment")
 CACHE_VERSION = 1
+STATE_FORMAT = "git-guard-state"
+STATE_VERSION = 1
 MAX_BATCH_FILES = 1000
 MAX_BATCH_BYTES = 64 * 1024 * 1024
 PRIVATE_DIR = Path.home() / ".config" / "git-guard"
@@ -175,6 +179,16 @@ def find_scanner():
     if not executable:
         raise GuardError("找不到 gitleaks。请先安装并确认当前环境运行 gitleaks version 成功。")
     return str(Path(executable).resolve())
+
+
+def push_allowlist():
+    raw = git("config", "--local", "--null", "--get-all", "git-guard.pushRemote",
+              optional=True)
+    entries = [entry.strip() for entry in raw.decode("utf-8", "replace").split("\x00")
+               if entry.strip()]
+    if raw and not entries:
+        raise GuardError("git-guard.pushRemote 不能为空；请填写远端名称或 URL 模式。")
+    return entries
 
 
 def check_version(program, argument, minimum, label):
@@ -324,6 +338,18 @@ def doctor(existing_hooks):
     else:
         print(f"[git-guard] PASS 已安装 {len(HOOKS)} 个 Hook，Gitleaks 可运行，"
               f"私人词库可读取，git-guard {GUARD_VERSION}。")
+    allowed = push_allowlist()
+    if allowed:
+        print(f"[git-guard] INFO 推送目标白名单：{', '.join(allowed)}。")
+    else:
+        print("[git-guard] INFO 未设置推送目标白名单（git-guard.pushRemote），"
+              "门禁不限制远端。")
+    reviewed = reviewed_records(state)
+    findings = reviewed_finding_records(state)
+    if reviewed or findings:
+        print(f"[git-guard] INFO 本机有 {len(reviewed)} 条附件复核和 "
+              f"{len(findings)} 条文本复核记录，不随仓库分发；"
+              "换机器前可用 state export 备份。", file=sys.stderr)
     vendored = git_path("--show-toplevel") / "git-guard" / "git_guard.py"
     installed_version = script_version(program.read_bytes())
     vendored_version = script_version(vendored.read_bytes()) if vendored.is_file() else None
@@ -469,6 +495,9 @@ def reinstall_gate(root):
     if result.returncode:
         raise GuardError(lines[-1].removeprefix("[git-guard] FAIL ") if lines
                          else "重新安装门禁失败，请运行 doctor。")
+    for line in reversed(lines):
+        if line.startswith("[git-guard] PASS"):
+            return line
     return lines[-1] if lines else f"[git-guard] PASS 已重装门禁，git-guard {GUARD_VERSION}。"
 
 
@@ -776,6 +805,145 @@ class BlobBatchReader:
         return self.loaded_blobs[oid]
 
 
+def reviewed_records(state):
+    records = set()
+    path = state / "reviewed.jsonl"
+    if path.exists():
+        with path.open(encoding="ascii") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                if (not isinstance(entry, list) or len(entry) != 2
+                        or not all(isinstance(part, str) for part in entry)
+                        or not OID.fullmatch(entry[1].encode("ascii", "replace"))):
+                    raise GuardError("附件复核记录格式异常。")
+                records.add((entry[0], entry[1]))
+    return records
+
+
+def reviewed_finding_records(state):
+    records = {}
+    path = state / "reviewed-findings.jsonl"
+    if path.exists():
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                if (not isinstance(entry, list) or len(entry) != 4
+                        or not all(isinstance(part, str) for part in entry)):
+                    raise GuardError("Invalid reviewed finding record.")
+                path_text, oid, rule, reason = entry
+                if not OID.fullmatch(oid.encode("ascii", "replace")) or not reason.strip():
+                    raise GuardError("Invalid reviewed finding record.")
+                records[(path_text, oid, rule)] = reason
+    return records
+
+
+def write_jsonl(path, records):
+    payload = b"".join(
+        json.dumps(list(record), ensure_ascii=True).encode("ascii") + b"\n"
+        for record in records
+    )
+    write_atomic(path, payload, 0o600)
+
+
+def repository_name():
+    url = git("config", "--get", "remote.origin.url", optional=True)
+    location = url.decode("utf-8", "replace").strip()
+    if location:
+        name = location.rstrip("/").replace("\\", "/").rsplit("/", 1)[-1]
+        if ":" in name:
+            name = name.rsplit(":", 1)[-1]
+        if name.endswith(".git"):
+            name = name[:-4]
+        if name:
+            return name
+    return git_path("--show-toplevel").name
+
+
+def default_state_export():
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", repository_name()).strip("-") or "repository"
+    return PRIVATE_DIR / "state" / f"{name}.json"
+
+
+def state_export(output):
+    state, _hooks = repository_paths()
+    reviewed = reviewed_records(state)
+    findings = reviewed_finding_records(state)
+    payload = {
+        "format": STATE_FORMAT,
+        "version": STATE_VERSION,
+        "repository": repository_name(),
+        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "reviewed": [list(record) for record in sorted(reviewed)],
+        "reviewed_findings": [
+            list(key) + [findings[key]] for key in sorted(findings)
+        ],
+    }
+    path = Path(output).expanduser() if output else default_state_export()
+    if path.exists() and path.is_dir():
+        raise GuardError("复核记录的导出路径必须是文件。")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+    write_atomic(path, data, 0o600)
+    print(f"[git-guard] PASS 已导出 {len(reviewed)} 条附件复核和 "
+          f"{len(findings)} 条文本复核记录到 {path}。")
+
+
+def state_import(source):
+    path = Path(source).expanduser()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        raise GuardError(f"无法读取复核记录文件 {path}。") from None
+    if not isinstance(data, dict) or data.get("format") != STATE_FORMAT:
+        raise GuardError("文件不是 git-guard 复核记录的导出格式。")
+    if data.get("version") != STATE_VERSION:
+        raise GuardError(f"复核记录格式版本 {data.get('version')} 不受支持。")
+    reviewed = set()
+    reviewed_entries = data.get("reviewed", [])
+    if not isinstance(reviewed_entries, list):
+        raise GuardError("复核记录文件里的附件列表格式异常。")
+    for entry in reviewed_entries:
+        if (not isinstance(entry, list) or len(entry) != 2
+                or not all(isinstance(part, str) for part in entry)
+                or not OID.fullmatch(entry[1].encode("ascii", "replace"))):
+            raise GuardError("复核记录文件里有无效的附件记录。")
+        reviewed.add(tuple(entry))
+    findings = {}
+    finding_entries = data.get("reviewed_findings", [])
+    if not isinstance(finding_entries, list):
+        raise GuardError("复核记录文件里的文本列表格式异常。")
+    for entry in finding_entries:
+        if (not isinstance(entry, list) or len(entry) != 4
+                or not all(isinstance(part, str) for part in entry)
+                or not OID.fullmatch(entry[1].encode("ascii", "replace"))
+                or not entry[3].strip()):
+            raise GuardError("复核记录文件里有无效的文本记录。")
+        findings[(entry[0], entry[1], entry[2])] = entry[3]
+    state, _hooks = repository_paths()
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    existing_reviewed = reviewed_records(state)
+    existing_findings = reviewed_finding_records(state)
+    added_reviewed = reviewed - existing_reviewed
+    added_findings = {
+        key: value for key, value in findings.items() if key not in existing_findings
+    }
+    merged_findings = dict(existing_findings)
+    merged_findings.update(findings)
+    if added_reviewed:
+        write_jsonl(state / "reviewed.jsonl", sorted(existing_reviewed | reviewed))
+    if added_findings:
+        write_jsonl(state / "reviewed-findings.jsonl", (
+            list(key) + [merged_findings[key]] for key in sorted(merged_findings)
+        ))
+    print(f"[git-guard] PASS 已导入复核记录：新增 {len(added_reviewed)} 条附件、"
+          f"{len(added_findings)} 条文本，共 {len(existing_reviewed) + len(added_reviewed)} "
+          f"条附件、{len(merged_findings)} 条文本。")
+
+
 class Scanner:
     def __init__(self, state, show_paths):
         self.state = state
@@ -792,26 +960,8 @@ class Scanner:
             for item in raw_emails.decode("utf-8").split("\x00")
             if item
         }
-        review_path = state / "reviewed.jsonl"
-        self.reviewed = set()
-        if review_path.exists():
-            with review_path.open(encoding="ascii") as stream:
-                for line in stream:
-                    if not line.strip():
-                        continue
-                    path, oid = json.loads(line)
-                    self.reviewed.add((path, oid))
-        self.reviewed_findings = set()
-        finding_path = state / "reviewed-findings.jsonl"
-        if finding_path.exists():
-            with finding_path.open(encoding="utf-8") as stream:
-                for line in stream:
-                    if not line.strip():
-                        continue
-                    path, oid, rule, reason = json.loads(line)
-                    if not OID.fullmatch(oid.encode("ascii")) or not reason.strip():
-                        raise GuardError("Invalid reviewed finding record.")
-                    self.reviewed_findings.add((path, oid, rule))
+        self.reviewed = reviewed_records(state)
+        self.reviewed_findings = set(reviewed_finding_records(state))
         self.cache_path = state / "cache.json"
         self.gitleaks_key, self.file_key = self._compute_cache_keys(private_bytes)
         self.gitleaks_clean = set()
@@ -1303,18 +1453,28 @@ def peel_target(scanner, target):
     return target
 
 
-def scan_history(scanner, targets):
+def scan_history(scanner, targets, published=()):
+    excluded = 0
     if targets:
         if git("rev-parse", "--is-shallow-repository").strip() == b"true":
             raise GuardError("浅克隆缺少历史，请先补齐历史后再审查推送。")
         if git_path("--git-path", "info/grafts").exists():
             raise GuardError("仓库使用了 grafts，历史需要单独审计。")
         tips = sorted({peel_target(scanner, target) for target in targets})
-        revisions = ("\n".join(tips) + "\n").encode("ascii")
+        revisions = list(tips)
+        for reference in published:
+            try:
+                base = git("rev-parse", "--verify", "--end-of-options",
+                           f"{reference}^{{commit}}").strip().decode("ascii")
+            except (GuardError, UnicodeDecodeError):
+                continue
+            revisions.append("^" + base)
+            excluded += 1
+        payload = ("\n".join(revisions) + "\n").encode("ascii")
         commit_oids = [
             line.decode("ascii")
             for line in git("rev-list", "--topo-order", "--reverse", "--stdin",
-                            data=revisions).splitlines()
+                            data=payload).splitlines()
         ]
         commit_sizes = batch_check_objects("commit", commit_oids, "提交或标签对象超过 16 MiB。")
         commit_meta = {}
@@ -1368,22 +1528,39 @@ def scan_history(scanner, targets):
             for file_location, path, blob_oid, mode in uncached:
                 scanner.queue_file(file_location, path, blob_oid, mode, blob_reader)
             scanner.commits += 1
-    return scanner.finish("推送历史")
+    return scanner.finish("推送历史（增量）" if targets and excluded else "推送历史")
 
 
-def scan_push(scanner):
+def push_policy(remote, url):
+    allowed = push_allowlist()
+    if not allowed:
+        return
+    candidates = [value for value in (remote, url) if value]
+    if any(fnmatch.fnmatchcase(value, pattern)
+           for value in candidates for pattern in allowed):
+        return
+    target = remote or url or "未知远端"
+    raise GuardError(f"推送目标 {target} 不在 git-guard.pushRemote 白名单中"
+                     f"（允许：{', '.join(allowed)}）。")
+
+
+def scan_push(scanner, remote=None, url=None):
+    push_policy(remote, url)
     targets = []
+    published = []
     for line in sys.stdin.buffer:
         stripped = line.rstrip(b"\r\n")
         if not stripped:
             continue
-        _local, oid, remote, _old = stripped.split(b" ")
-        if not OID.fullmatch(oid):
+        _local, oid, remote_ref, old_oid = stripped.split(b" ")
+        if not OID.fullmatch(oid) or not OID.fullmatch(old_oid):
             raise GuardError("无法读取待推送引用。")
         if oid.strip(b"0"):
-            scanner.scan_text("目标分支或标签名", os.fsdecode(remote))
+            scanner.scan_text("目标分支或标签名", os.fsdecode(remote_ref))
             targets.append(oid.decode("ascii"))
-    return scan_history(scanner, targets)
+            if old_oid.strip(b"0"):
+                published.append(old_oid.decode("ascii"))
+    return scan_history(scanner, targets, published)
 
 
 def main():
@@ -1422,10 +1599,17 @@ def main():
     review.add_argument("path")
     review.add_argument("--commit")
     push = commands.add_parser("push")
-    push.add_argument("remote_arguments", nargs="*")
+    push.add_argument("remote", nargs="?")
+    push.add_argument("url", nargs="?")
     history = commands.add_parser("history")
     history.add_argument("revision", nargs="?", default="HEAD")
     history.add_argument("--show-paths", action="store_true")
+    state = commands.add_parser("state", help="export or import local review records")
+    state_commands = state.add_subparsers(dest="state_command", required=True)
+    export = state_commands.add_parser("export")
+    export.add_argument("--output", metavar="FILE")
+    import_command = state_commands.add_parser("import")
+    import_command.add_argument("path")
     args = parser.parse_args()
     try:
         if args.command == "check":
@@ -1436,6 +1620,12 @@ def main():
             return 0
         if args.command == "upgrade":
             return upgrade_command(args)
+        if args.command == "state":
+            if args.state_command == "export":
+                state_export(args.output)
+            else:
+                state_import(args.path)
+            return 0
         state, _hooks = repository_paths()
         scanner = Scanner(state, getattr(args, "show_paths", False))
         if args.command == "staged":
@@ -1448,7 +1638,7 @@ def main():
         if args.command == "history":
             target = git("rev-parse", "--verify", "--end-of-options", args.revision).strip()
             return 0 if scan_history(scanner, [target.decode("ascii")]) else 1
-        return 0 if scan_push(scanner) else 1
+        return 0 if scan_push(scanner, args.remote, args.url) else 1
     except GuardError as error:
         print(f"[git-guard] FAIL {error}", file=sys.stderr)
     except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
